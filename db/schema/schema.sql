@@ -24,9 +24,9 @@ CREATE TABLE vizgaleva_food.client (
 -- Физический адрес
 CREATE TABLE vizgaleva_food.address (
     address_id        uuid PRIMARY KEY DEFAULT exts.uuid_generate_v4(),   -- BR-11.1.
-    street            varchar(150) NOT NULL,     -- BR-3.1.
-    house_number      varchar(20) NOT NULL,      -- BR-3.1.
-    apartment_office  varchar(20),            -- BR-3.2. может быть пустым (частный дом)
+    street            varchar(100) NOT NULL,     -- BR-3.1.
+    house_number      varchar(6) NOT NULL,      -- BR-3.1. Максимум 6 символов: дом с дробью 999/99.
+    apartment_office  varchar(5),               -- BR-3.2. Максимум 99999, например офис 999 на 99 этаже; может быть пустым.
     CONSTRAINT address_restoran_key
         UNIQUE NULLS NOT DISTINCT (street, house_number, apartment_office)-- BR-3.3. один физический адрес = одна строка, иначе два ресторана могли бы взять одинаковый адрес с разными address_id
 );
@@ -40,17 +40,29 @@ CREATE TABLE vizgaleva_food.client_address (
     PRIMARY KEY (client_id, address_id)     -- BR-2.4., BR-2.5. один адрес к клиенту только один раз
 );
 
+-- Реквизиты ресторана (BR-4.5), вынесены в отдельную таблицу (1НФ)
+CREATE TABLE vizgaleva_food.company_details (
+    company_details_id  uuid PRIMARY KEY DEFAULT exts.uuid_generate_v4(),   -- BR-11.1.
+    inn                 varchar(12) NOT NULL UNIQUE,   -- 10 цифр у юрлица, 12 у ИП; длина проверяется varchar, CHECK — только цифры
+    ogrn                varchar(15) NOT NULL UNIQUE,   -- 13 или 15 цифр; длина проверяется varchar, CHECK — только цифры
+    bank_account        varchar(20) NOT NULL,          -- расчетный счет, всегда 20 цифр (БИК + номер); длина проверяется varchar, CHECK — только цифры
+
+    CONSTRAINT company_details_inn_digits_check CHECK (inn ~ '^[0-9]+$'),
+    CONSTRAINT company_details_ogrn_digits_check CHECK (ogrn ~ '^[0-9]+$'),
+    CONSTRAINT company_details_bank_account_digits_check CHECK (bank_account ~ '^[0-9]+$')
+);
+
 -- Ресторан-партнёр
 CREATE TABLE vizgaleva_food.restaurant (
-    restaurant_id    uuid PRIMARY KEY DEFAULT exts.uuid_generate_v4(),   -- BR-11.1.
-    restaurant_name  varchar(150) NOT NULL,                  -- BR-4.1.
-    address_id       uuid NOT NULL UNIQUE REFERENCES vizgaleva_food.address(address_id) ON DELETE RESTRICT,   -- BR-3.3., BR-3.4., BR-3.5.
-    description      text NOT NULL,                          -- BR-4.1.
-    work_start       time NOT NULL,                          -- BR-4.4.
-    work_end         time NOT NULL,                          -- BR-4.4.
-    company_details  text NOT NULL,                          -- BR-4.1., BR-4.5. ИНН, ОГРН, расчетный счет
-    rating           numeric(2,1),                           -- BR-4.1. пустой пока нет отзывов (BR-9.7.)
-    status           vizgaleva_food.restaurant_status NOT NULL,   -- BR-4.1., BR-4.3.
+    restaurant_id       uuid PRIMARY KEY DEFAULT exts.uuid_generate_v4(),   -- BR-11.1.
+    restaurant_name     varchar(150) NOT NULL,                  -- BR-4.1.
+    address_id          uuid NOT NULL UNIQUE REFERENCES vizgaleva_food.address(address_id) ON DELETE RESTRICT,   -- BR-3.3., BR-3.4., BR-3.5.
+    company_details_id  uuid NOT NULL UNIQUE REFERENCES vizgaleva_food.company_details(company_details_id) ON DELETE RESTRICT,   -- BR-4.5.
+    description         text NOT NULL,                          -- BR-4.1.
+    work_start          time NOT NULL,                          -- BR-4.4.
+    work_end            time NOT NULL,                          -- BR-4.4.
+    rating              numeric(3,2),                           -- BR-4.1. пустой пока нет отзывов (BR-9.7.)
+    status              vizgaleva_food.restaurant_status NOT NULL,   -- BR-4.1., BR-4.3.
     CONSTRAINT restaurant_rating_check CHECK (rating BETWEEN 0 AND 5),        -- BR-4.2.
     CONSTRAINT restaurant_work_time_check CHECK (work_end > work_start)       -- BR-4.4.
 );
@@ -58,18 +70,19 @@ CREATE TABLE vizgaleva_food.restaurant (
 -- Курьер
 CREATE TABLE vizgaleva_food.courier (
     courier_id      uuid PRIMARY KEY DEFAULT exts.uuid_generate_v4(),   -- BR-11.1.
-    fio             varchar(150) NOT NULL,                      -- BR-6.1.
+    name             varchar(20) NOT NULL,                      -- BR-6.1.
+    last_name       varchar(20) NOT NULL,                       -- BR-6.1.
+    family          varchar(50) NOT NULL,                       -- BR-6.1.
     phone_number    char(12) NOT NULL,                          -- BR-6.1.
     status          vizgaleva_food.courier_status NOT NULL,     -- BR-6.1., BR-6.2.
     hire_date       date NOT NULL,                              --BR-6.1.
     dismissal_date  date,                                       -- BR-6.3. у работающего пустая
-    coefficient     numeric(3,2) NOT NULL DEFAULT 0.1,             -- BR-6.1., BR-6.5. новый курьер получает 0.1
+    coefficient     numeric(2,1) NOT NULL DEFAULT 0.1
+        CHECK (coefficient IN (0.1, 0.2, 0.3, 0.4, 0.5)),   -- BR-6.4., BR-10.2. только значения из шкалы
     CONSTRAINT courier_dismissal_date_check
         CHECK ((status = 'уволен') = (dismissal_date IS NOT NULL)),         -- BR-6.3., BR-11.3. уволен <=> есть дата увольнения
     CONSTRAINT courier_dismissal_after_hire_check
-        CHECK (dismissal_date >= hire_date),                                -- уволить раньше найма нельзя
-    CONSTRAINT courier_coefficient_check
-        CHECK (coefficient BETWEEN 0.1 AND 0.5)                             -- BR-6.4. включительно
+        CHECK (dismissal_date >= hire_date)                                 -- уволить раньше найма нельзя
 );
 
 -- Ежемесячная выплата курьеру
@@ -77,8 +90,9 @@ CREATE TABLE vizgaleva_food.courier_pay (
     year              int NOT NULL,
     month             int NOT NULL,
     courier_id        uuid NOT NULL REFERENCES vizgaleva_food.courier(courier_id),
-    amount            numeric(12,2) NOT NULL,      -- BR-11.3.
-    coefficient_used  numeric(3,2) NOT NULL,       --BR-11.3.
+    amount            numeric(6,0) NOT NULL CHECK (amount >= 0),      -- BR-10.4 BR-11.3.
+    coefficient_used  numeric(2,1) NOT NULL
+     CHECK (coefficient_used IN (0.1, 0.2, 0.3, 0.4, 0.5)),       --BR-11.3 .
     PRIMARY KEY (year, month, courier_id),     -- BR-10.3. одна запись на курьера за месяц  
     CONSTRAINT courier_pay_month_check CHECK (month BETWEEN 1 AND 12)-- BR-10.3. месяц только 1-12, иначе month = 13 считался бы другим месяцем и обходил ключ
 );
@@ -94,13 +108,13 @@ CREATE TABLE vizgaleva_food.product (
     product_id           uuid PRIMARY KEY DEFAULT exts.uuid_generate_v4(),   -- BR-11.1.
     product_name         varchar(150) NOT NULL,                                 -- BR-5.2.
     product_category_id  uuid NOT NULL REFERENCES vizgaleva_food.product_category(product_category_id),   -- BR-5.1.
-    price                numeric(12,2) NOT NULL,                                 -- BR-5.2.
+    price                numeric(7,2) NOT NULL,                                 -- BR-5.2.
     restaurant_id        uuid NOT NULL REFERENCES vizgaleva_food.restaurant(restaurant_id),             -- BR-5.1.
     photo_url            text,                                               -- BR-5.6. может быть пустым
     rating               numeric(2,1),                                       -- BR-5.2. пустой пока нет отзывов (BR-9.7.)
     status               vizgaleva_food.product_status NOT NULL,             --BR-5.2., BR-5.5.
     description          text NOT NULL,                                      --BR-5.2.
-    CONSTRAINT product_price_check  CHECK (price >= 0),                      --BR-5.3.
+    CONSTRAINT product_price_positive_check  CHECK (price > 0),                      --BR-5.3. инлайн CHECK (price > 0) на колонке занял бы это имя, переименован
     CONSTRAINT product_rating_check CHECK (rating BETWEEN 0 AND 5),          -- BR-5.4.
     CONSTRAINT product_photo_url_check CHECK (photo_url ~ '^https?://')      -- BR-5.6. ссылка должна начинаться с http:// или https://
 );
@@ -108,15 +122,15 @@ CREATE TABLE vizgaleva_food.product (
 -- Заказ
 CREATE TABLE vizgaleva_food."order" (
     order_id            uuid PRIMARY KEY DEFAULT exts.uuid_generate_v4(),   --BR-11.1.
-    courier_id          uuid NOT NULL REFERENCES vizgaleva_food.courier(courier_id),         -- BR-1.1., BR-1.3.
+    courier_id          uuid REFERENCES vizgaleva_food.courier(courier_id),         -- BR-1.1., BR-1.3. NULL, пока курьер не назначен
     client_id           uuid NOT NULL REFERENCES vizgaleva_food.client(client_id),           -- BR-1.1.
     address_id          uuid NOT NULL REFERENCES vizgaleva_food.address(address_id) ON DELETE RESTRICT,   -- BR-1.3., BR-3.5.
     restaurant_id       uuid NOT NULL REFERENCES vizgaleva_food.restaurant(restaurant_id),   -- BR-1.1.
     order_timestamp     timestamp NOT NULL,                                     -- BR-7.1., BR-7.12.
     delivery_timestamp  timestamp,                                              -- BR-7.12. пустое пока не доставлен
-    order_amount        numeric(12,2) NOT NULL,                                     -- BR-7.10. стоимость блюд
-    commission          numeric(12,2) GENERATED ALWAYS AS (round(order_amount * 0.10, 2)) STORED,                 -- BR-1.4., BR-7.10.
-    total_amount        numeric(12,2) GENERATED ALWAYS AS (order_amount + round(order_amount * 0.10, 2)) STORED,  -- BR-7.10.
+    order_amount        numeric(7,2) NOT NULL CHECK (order_amount > 0),                                     -- BR-7.10. стоимость блюд
+    commission          numeric(7,2) GENERATED ALWAYS AS (round(order_amount * 0.10, 2)) STORED,                 -- BR-1.4., BR-7.10.
+    total_amount        numeric(7,2) GENERATED ALWAYS AS (order_amount + round(order_amount * 0.10, 2)) STORED,  -- BR-7.10.
     status              vizgaleva_food.order_status NOT NULL,                   -- BR-7.6., BR-7.7.
     pay_status          vizgaleva_food.order_pay_status NOT NULL DEFAULT 'ожидает',   -- BR-7.8., BR-7.9., BR-8.7. считается триггером по оплатам
     description         text NOT NULL,                                          -- BR-11.3. правила что может быть пустым нет
@@ -137,11 +151,9 @@ CREATE TABLE vizgaleva_food."order" (
     -- order_id и так уникальный, но внешний ключ может ссылаться только на UNIQUE или PRIMARY KEY
     CONSTRAINT order_id_total_amount_unique
         UNIQUE (order_id, total_amount),
-    -- BR-9.2. нужны для составных внешних ключей из review (клиент и ресторан этого заказа)
+    -- BR-9.2. нужны для составного внешнего ключа из review (клиент этого заказа)
     CONSTRAINT order_id_client_unique
-        UNIQUE (order_id, client_id),
-    CONSTRAINT order_id_restaurant_unique
-        UNIQUE (order_id, restaurant_id)
+        UNIQUE (order_id, client_id)
 );
 
 -- Попытка оплаты заказа 
@@ -149,7 +161,7 @@ CREATE TABLE vizgaleva_food.payment (
     payment_id             uuid PRIMARY KEY DEFAULT exts.uuid_generate_v4(),   -- BR-11.1.
     order_id               uuid NOT NULL REFERENCES vizgaleva_food."order"(order_id),   -- BR-8.1.
     payment_type           vizgaleva_food.payment_type NOT NULL,     -- BR-8.2., BR-8.6. тип у попытки, а не у заказа
-    amount                 numeric(12,2) NOT NULL,                       -- BR-8.2.
+    amount                 numeric(7,2) NOT NULL CHECK (amount > 0),                       -- BR-8.2.
     transaction_id         varchar(20) UNIQUE,                          -- BR-8.2., BR-8.3., BR-8.5. только id транзакции, данных карты нет; у наличных пустой
     transaction_timestamp  timestamp NOT NULL,                       -- BR-8.2.
     status                 vizgaleva_food.payment_status NOT NULL,   -- BR-8.2.
@@ -178,9 +190,9 @@ CREATE UNIQUE INDEX payment_one_success_per_order
 CREATE TABLE vizgaleva_food.order_structure (
     order_id    uuid NOT NULL REFERENCES vizgaleva_food."order"(order_id),       -- BR-7.14.
     product_id  uuid NOT NULL REFERENCES vizgaleva_food.product(product_id),     -- BR-7.14.
-    quantity    numeric(10,3) NOT NULL,                                              -- BR-7.14.
+    quantity    numeric(5,3) NOT NULL,                                              -- BR-7.14.
     PRIMARY KEY (order_id, product_id),     -- BR-7.16. одно блюдо в заказе только один раз
-    CONSTRAINT order_structure_quantity_check CHECK (quantity > 0)              -- BR-7.15. может быть дробным
+    CONSTRAINT order_structure_quantity_positive_check CHECK (quantity > 0)              -- BR-7.15. переименован, чтобы не конфликтовать с инлайн CHECK на колонке
 );
 
 -- Отзыв клиента на блюдо, ресторан или заказ
@@ -194,12 +206,6 @@ CREATE TABLE vizgaleva_food.review (
     description       text NOT NULL,                                                -- BR-9.3. текст
     photo_url         text,                                                         -- BR-9.3. необязательна
     rating            numeric(2,1) NOT NULL,                                           -- BR-9.3.
-    -- entity_id разложенный по типам, нужно только для внешних ключей ниже
-    -- заполнено только поле нужного типа, остальное NULL
-    product_id        uuid GENERATED ALWAYS AS
-                          (CASE WHEN entity_type = 'блюдо' THEN entity_id END) STORED,
-    restaurant_id     uuid GENERATED ALWAYS AS
-                          (CASE WHEN entity_type = 'ресторан' THEN entity_id END) STORED,
 
     CONSTRAINT review_rating_check CHECK (rating BETWEEN 1 AND 5),                  -- BR-9.4.
     -- BR-9.5. на каждый объект в рамках заказа не больше одного отзыва
@@ -212,19 +218,10 @@ CREATE TABLE vizgaleva_food.review (
     -- BR-9.2. отзыв на заказ - это отзыв на этот же заказ
     CONSTRAINT review_order_entity_check
         CHECK (entity_type <> 'заказ' OR entity_id = order_id),
-    -- BR-9.2. отзыв на ресторан - только на ресторан этого заказа
-    -- если restaurant_id NULL (отзыв не на ресторан), ключ не проверяется
-    CONSTRAINT review_restaurant_of_order
-        FOREIGN KEY (order_id, restaurant_id)
-        REFERENCES vizgaleva_food."order"(order_id, restaurant_id),
-    -- BR-9.2. отзыв на блюдо - только на блюдо которое есть в этом заказе
-    CONSTRAINT review_product_in_order
-        FOREIGN KEY (order_id, product_id)
-        REFERENCES vizgaleva_food.order_structure(order_id, product_id)
+    CONSTRAINT review_photo_url_check CHECK (photo_url ~ '^https?://')
 );
 
 -- BR-7.3. все блюда в заказе из ресторана заказа
--- через FOREIGN KEY не сделать, ресторан блюда лежит в product, а не в order_structure
 CREATE FUNCTION vizgaleva_food.order_structure_check_restaurant() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -283,5 +280,28 @@ CREATE TRIGGER payment_update_order_pay_status
     AFTER INSERT OR UPDATE OR DELETE ON vizgaleva_food.payment
     FOR EACH ROW EXECUTE FUNCTION vizgaleva_food.payment_update_order_pay_status();
 
-COMMIT;
+-- BR-9.2. отзыв на блюдо должно быть блюдом из этого заказа, а отзыв на ресторан - рестораном этого заказа
+-- обычный FK повесить нельзя, entity_id ссылается на разные таблицы
+CREATE FUNCTION vizgaleva_food.review_check_entity() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.entity_type = 'блюдо' THEN
+        IF NOT EXISTS (SELECT 1 FROM vizgaleva_food.order_structure
+                        WHERE order_id = NEW.order_id AND product_id = NEW.entity_id) THEN
+            RAISE EXCEPTION 'Блюда % нет в заказе %', NEW.entity_id, NEW.order_id;
+        END IF;
+    ELSIF NEW.entity_type = 'ресторан' THEN
+        IF NOT EXISTS (SELECT 1 FROM vizgaleva_food."order"
+                        WHERE order_id = NEW.order_id AND restaurant_id = NEW.entity_id) THEN
+            RAISE EXCEPTION 'Ресторан % не из заказа %', NEW.entity_id, NEW.order_id;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
+CREATE TRIGGER review_check_entity
+    BEFORE INSERT OR UPDATE ON vizgaleva_food.review
+    FOR EACH ROW EXECUTE FUNCTION vizgaleva_food.review_check_entity();
+
+COMMIT;
