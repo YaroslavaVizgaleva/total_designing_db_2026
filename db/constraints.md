@@ -34,7 +34,7 @@
 тип, сумма, идентификатор транзакции, дата/время и статус, поэтому добавлено 5 колонок:
 
 payment_type           payment_type  NOT NULL  - тип оплаты (BR-8.2, BR-8.6)
-amount                 numeric(12,2) NOT NULL  - сумма попытки, = order.total_amount (BR-8.4)
+amount                 numeric(7,2) NOT NULL  - сумма попытки, = order.total_amount (BR-8.4)
 transaction_id         varchar(20)   UNIQUE    - id транзакции от платежного провайдера (BR-8.2, BR-8.3);
                                                  у оплаты наличными NULL - транзакции у провайдера нет
 transaction_timestamp  timestamp     NOT NULL  - дата и время попытки (BR-8.2), у наличных - время получения денег курьером
