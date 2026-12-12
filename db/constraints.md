@@ -38,7 +38,7 @@ amount                 numeric(7,2) NOT NULL  - сумма попытки, = ord
 transaction_id         varchar(20)   UNIQUE    - id транзакции от платежного провайдера (BR-8.2, BR-8.3);
                                                  у оплаты наличными NULL - транзакции у провайдера нет
 transaction_timestamp  timestamp     NOT NULL  - дата и время попытки (BR-8.2), у наличных - время получения денег курьером
-status                 payment_status NOT NULL - статус попытки (BR-8.2)
+status                 payment_status NOT NULL - статус попытки (BR-8.2)  - ENUM ('успех', 'ошибка', 'в_обработке')
 
 Полей с данными карты нет - потому что BR-1.7 и BR-8.5 запрещают хранить данные карт.
 ```
@@ -46,7 +46,7 @@ status                 payment_status NOT NULL - статус попытки (BR
 **Где хранится тип оплаты — `payment` или `order`** (BR-8.6):
 
 ```
-В payment. BR-8.6 прямо говорит, что тип относится к попытке, а не к заказу:
+В payment. в BR-8.6 написано, что тип относится к попытке, а не к заказу:
 у одного заказа могут быть попытки с разными типами (картой не получилось - оплатил наличными).
 В order хранится только агрегированный статус оплаты pay_status (BR-7.8), его пересчитывает
 триггер payment_update_order_pay_status по попыткам (BR-8.7).
@@ -106,9 +106,7 @@ review_client_of_order (составной FK (order_id, client_id) -> order):
 review_one_per_entity_in_order (UNIQUE (order_id, entity_type, entity_id)):
   в рамках заказа не больше одного отзыва на каждый объект (BR-9.5)
 
-Ограничение триггера: он проверяет только в момент вставки/изменения отзыва. Если позже
-сменить restaurant_id у заказа или удалить позицию заказа, отзыв останется ссылаться
-на объект, которого в заказе больше нет - триггер это не отследит.
+
 ```
 
 ---
@@ -117,27 +115,27 @@ review_one_per_entity_in_order (UNIQUE (order_id, entity_type, entity_id)):
 
 | Таблица | Столбец | Условие | BR | Обоснование |
 |---|---|---|---|---|
-| `company_details` | `inn` | `inn ~ '^[0-9]+$'` | BR-4.5 | ИНН — числовой идентификатор. Длину (10/12) задает `varchar(12)`, CHECK проверяет только цифры |
-| `company_details` | `ogrn` | `ogrn ~ '^[0-9]+$'` | BR-4.5 | ОГРН — числовой идентификатор. Длину (13/15) задает `varchar(15)`, CHECK проверяет только цифры |
-| `company_details` | `bank_account` | `bank_account ~ '^[0-9]+$'` | BR-4.5 | расчетный счет — числовой идентификатор. Длину (20) задает `varchar(20)`, CHECK проверяет только цифры |
+| `company_details` | `inn` | `inn ~ '^[0-9]+$'` | BR-4.5 | ИНН — числовой идентификатор. Длина 10/12 задается `varchar(12)`, CHECK проверяет только цифры |
+| `company_details` | `ogrn` | `ogrn ~ '^[0-9]+$'` | BR-4.5 | ОГРН — числовой идентификатор. Длина 13/15 задается `varchar(15)`, CHECK проверяет только цифры |
+| `company_details` | `bank_account` | `bank_account ~ '^[0-9]+$'` | BR-4.5 | расчетный счет — числовой идентификатор. Длина 20 задает `varchar(20)`, CHECK проверяет только цифры |
 | `restaurant` | `rating` | `rating BETWEEN 0 AND 5` | BR-4.2 | BR-4.2 задает диапазон рейтинга ресторана. NULL (нет отзывов) CHECK пропускает |
 | `restaurant` | `work_start`, `work_end` | `work_end > work_start` | BR-4.4 | BR-4.4 требует, чтобы время закрытия было позже открытия. Следствие: работа через полночь невозможна |
-| `product` | `price` | `price > 0` | BR-5.3 | BR-5.3 — цена не может быть отрицательной; `> 0`, а не `>= 0`, потому что блюдо с нулевой ценой не имеет смысла |
+| `product` | `price` | `price > 0` | BR-5.3 | BR-5.3 — цена не может быть отрицательной; |
 | `product` | `rating` | `rating BETWEEN 0 AND 5` | BR-5.4 | BR-5.4 задает диапазон рейтинга блюда |
 | `product` | `photo_url` | `photo_url ~ '^https?://'` | BR-5.6 | BR-5.6 говорит, что фото — это ссылка (URL). NULL CHECK пропускает |
 | `courier` | `status`, `dismissal_date` | `(status = 'уволен') = (dismissal_date IS NOT NULL)` | BR-6.3, BR-11.3 | BR-6.3 требует дату увольнения у уволенного, BR-11.3 — ее отсутствие у работающего. Проверка в обе стороны |
-| `courier` | `hire_date`, `dismissal_date` | `dismissal_date >= hire_date` | BR-6.1, BR-6.3 | даты найма и увольнения из BR-6.1/BR-6.3 должны быть согласованы: уволить раньше найма нельзя (подсказка к insert_test_data, раздел 4) |
+| `courier` | `hire_date`, `dismissal_date` | `dismissal_date >= hire_date` | BR-6.1, BR-6.3 | даты найма и увольнения из BR-6.1/BR-6.3 должны быть согласованы: уволить раньше найма нельзя |
 | `courier` | `coefficient` | `coefficient IN (0.1, 0.2, 0.3, 0.4, 0.5)` | BR-6.4, BR-10.2 | BR-6.4 задает диапазон 0.1–0.5, а реально коэффициент принимает только пять значений шкалы из BR-10.2 (0.1, 0.2, 0.3, 0.4, 0.5), промежуточные (0.15, 0.37) никогда не назначаются, поэтому CHECK запрещает их |
 | `courier_pay` | `month` | `month BETWEEN 1 AND 12` | BR-10.3 | без проверки month = 13 обходил бы ключ «одна запись за месяц» из BR-10.3 |
 | `courier_pay` | `amount` | `amount >= 0` | BR-10.4 | сумма зарплаты неотрицательна |
 | `courier_pay` | `coefficient_used` | `coefficient_used IN (0.1, 0.2, 0.3, 0.4, 0.5)` | BR-10.2, BR-11.3 | примененный коэффициент — только значения шкалы BR-10.2, те же, что и в `courier.coefficient` |
 | `order` | `order_amount` | `order_amount > 0` | BR-7.10 | стоимость блюд положительна: нулевой или отрицательный заказ невозможен. Дополнительно к `total_amount >= 1000` |
-| `order` | `total_amount` | `total_amount >= 1000` | BR-1.8, BR-7.11 | BR-7.11 задает минимальную общую сумму заказа. В BR-1.4 «сумма заказа» — стоимость блюд, а в BR-7.11 — общая сумма; взята формулировка BR-7.11 (неоднозначность в требованиях) |
+| `order` | `total_amount` | `total_amount >= 1000` | BR-1.8, BR-7.11 | BR-7.11 задает минимальную общую сумму заказа. В BR-1.4 «сумма заказа» — стоимость блюд, а в BR-7.11 — общая сумма; взяла формулировку BR-7.11  |
 | `order` | `status`, `delivery_timestamp` | `(status = 'доставлен') = (delivery_timestamp IS NOT NULL)` | BR-7.12, BR-11.3 | BR-7.12 — время доставки заполняется при статусе «доставлен», BR-11.3 — у недоставленного его нет |
 | `order` | `order_timestamp`, `delivery_timestamp` | `delivery_timestamp >= order_timestamp` | BR-7.13 | BR-7.13 запрещает доставку раньше создания заказа |
-| `order_structure` | `quantity` | `quantity > 0` | BR-7.15 | BR-7.15 требует положительное количество, numeric допускает дробное (0.5 кг) |
+| `order_structure` | `quantity` | `quantity > 0` | BR-7.15 | BR-7.15 требует положительное кол-во, numeric допускает дробное (0.5 кг) |
 | `payment` | `payment_type`, `transaction_id` | `(payment_type = 'наличные') = (transaction_id IS NULL)` | BR-8.2, BR-8.3 | BR-8.3 — id транзакции приходит от платежного провайдера, а при оплате наличными курьеру транзакции у провайдера нет. Поэтому id обязателен у карты/безнала и отсутствует у наличных |
-| `payment` | `payment_type`, `status` | `payment_type <> 'наличные' OR status = 'успех'` | BR-8.2 | статусы из BR-8.2 для наличных: деньги получены курьером при доставке, ошибки и обработки у наличных не бывает. Уточнение бизнеса, согласовано отдельно |
+| `payment` | `payment_type`, `status` | `payment_type <> 'наличные' OR status = 'успех'` | BR-8.2 | статусы из BR-8.2 для наличных: деньги получены курьером при доставке, ошибки и обработки у наличных не бывает. |
 | `payment` | `amount` | `amount > 0` | BR-8.4 | сумма попытки положительна; равенство общей сумме заказа проверяет составной FK `payment_amount_matches_order` |
 | `review` | `rating` | `rating BETWEEN 1 AND 5` | BR-9.4 | BR-9.4 задает диапазон рейтинга отзыва |
 | `review` | `entity_type`, `entity_id` | `entity_type <> 'заказ' OR entity_id = order_id` | BR-9.2 | BR-9.2 — отзыв на заказ может быть только на тот заказ, к которому он привязан |
@@ -161,7 +159,7 @@ review_one_per_entity_in_order (UNIQUE (order_id, entity_type, entity_id)):
 | `courier_pay` | `(year, month, courier_id)` — PRIMARY KEY | BR-10.3 | BR-10.3 — за один месяц у одного курьера ровно одна запись |
 | `order_structure` | `(order_id, product_id)` — PRIMARY KEY | BR-7.16 | BR-7.16 запрещает одно блюдо в заказе дважды |
 | `payment` | `transaction_id` | BR-8.3 | BR-8.3 требует уникальный id транзакции. NULL у наличных не мешают: UNIQUE допускает несколько NULL |
-| `payment` | `(order_id) WHERE status = 'успех'` — частичный уникальный индекс `payment_one_success_per_order` | BR-8.1 | BR-8.1 — у заказа ровно одна успешная попытка. Индекс не дает вторую успешную; попыток с ошибкой может быть сколько угодно. «Хотя бы одна» схемой не проверяется — по BR-8.7 у заказа бывает статус «ожидает»/«ошибка» без успешной попытки |
+| `payment` | `(order_id) WHERE status = 'успех'` — частичный уникальный индекс `payment_one_success_per_order` | BR-8.1 | BR-8.1 — у заказа ровно одна успешная попытка. Индекс не дает вторую успешную; попыток с ошибкой может быть сколько угодно.По BR-8.7 у заказа бывает статус «ожидает»/«ошибка» без успешной попытки |
 | `review` | `(order_id, entity_type, entity_id)` | BR-9.5 | BR-9.5 — в рамках заказа не больше одного отзыва на каждый объект (до N+2 отзывов) |
 | `order` | `(order_id, total_amount)` | BR-8.4 | служебный: нужен для составного FK `payment_amount_matches_order`, FK может ссылаться только на UNIQUE/PK |
 | `order` | `(order_id, client_id)` | BR-9.2 | служебный: нужен для составного FK `review_client_of_order` |
@@ -183,7 +181,7 @@ review_one_per_entity_in_order (UNIQUE (order_id, entity_type, entity_id)):
 | `order` | `restaurant_id` | `restaurant(restaurant_id)` | BR-7.2 | BR-7.2 — заказ привязан к одному ресторану |
 | `order` | `courier_id` | `courier(courier_id)` | BR-7.5 | BR-7.5 — доставку выполняет курьер |
 | `order` | `address_id` (`ON DELETE RESTRICT`) | `address(address_id)` | BR-7.4, BR-3.5 | BR-7.4 — заказ доставляется по одному адресу; BR-3.5 — история заказов сохраняется |
-| `order` | `(client_id, address_id)` (`ON DELETE RESTRICT`) | `client_address(client_id, address_id)` | BR-7.4 | BR-7.4 — адрес доставки только из адресов клиента (ловушка 2) |
+| `order` | `(client_id, address_id)` (`ON DELETE RESTRICT`) | `client_address(client_id, address_id)` | BR-7.4 | BR-7.4 — адрес доставки только из адресов клиента |
 | `order_structure` | `order_id` | `order(order_id)` | BR-7.14 | BR-7.14 — позиция принадлежит заказу |
 | `order_structure` | `product_id` | `product(product_id)` | BR-7.14 | BR-7.14 — позиция — это блюдо и количество |
 | `payment` | `order_id` | `order(order_id)` | BR-8.1 | BR-8.1 — у заказа несколько попыток оплаты (1:N) |
@@ -201,7 +199,6 @@ review_one_per_entity_in_order (UNIQUE (order_id, entity_type, entity_id)):
 
 | Таблица | Столбец | BR | Обоснование |
 |---|---|---|---|
-| `order` | `description` | BR-11.3 | комментарий к заказу есть в ERD, а правила, что он может быть пустым, в BR нет — поэтому по BR-11.3 обязателен |
 | `restaurant` | `description` | BR-4.1, BR-4.5 | BR-4.1 перечисляет описание и реквизиты как атрибуты ресторана, исключений нет. Реквизиты из BR-4.5 вынесены в отдельную таблицу `company_details` (1НФ) для соблюдения 1НФ, поэтому `NOT NULL` на `inn`, `ogrn`, `bank_account` в таблице `company_details` |
 | `review` | `description` | BR-9.3 | BR-9.3 — текст у отзыва есть всегда, необязательна только фотография |
 | `payment` | `transaction_timestamp` | BR-8.2 | BR-8.2 — дата и время есть у каждой попытки, в том числе у наличных (время получения денег курьером), хотя `transaction_id` у наличных NULL |
@@ -213,6 +210,7 @@ review_one_per_entity_in_order (UNIQUE (order_id, entity_type, entity_id)):
 
 | Таблица | Столбец | BR | Почему NULL |
 |---|---|---|---|
+| `order` | `description` | BR-11.3 | При оформлении заказа клиент не обязательно оставляет комментарии |
 | `address` | `apartment_office` | BR-3.2, BR-11.3 | частные дома и отдельные входы — указывать нечего |
 | `product` | `photo_url` | BR-5.6, BR-11.3 | фотография блюда необязательна |
 | `review` | `photo_url` | BR-9.3, BR-11.3 | фотография в отзыве необязательна |
