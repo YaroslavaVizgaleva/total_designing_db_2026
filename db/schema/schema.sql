@@ -133,7 +133,7 @@ CREATE TABLE vizgaleva_food."order" (
     total_amount        numeric(7,2) GENERATED ALWAYS AS (order_amount + round(order_amount * 0.10, 2)) STORED,  -- BR-7.10.
     status              vizgaleva_food.order_status NOT NULL,                   -- BR-7.6., BR-7.7.
     pay_status          vizgaleva_food.order_pay_status NOT NULL DEFAULT 'ожидает',   -- BR-7.8., BR-7.9., BR-8.7. считается триггером по оплатам
-    description         text NOT NULL,                                          -- BR-11.3. правила что может быть пустым нет
+    description         text,                                          -- BR-11.3. правила что может быть пустым нет
     CHECK (total_amount >= 1000),   -- BR-1.8., BR-7.11. минимальная сумма заказа
     -- BR-7.4. адрес доставки должен быть одним из адресов этого клиента
     -- пара (client_id, address_id) должна быть в client_address
