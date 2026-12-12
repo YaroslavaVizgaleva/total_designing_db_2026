@@ -8,7 +8,7 @@
 
 | Параметр | Значение |
 |---|---|
-| PostgreSQL version | `PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit` |
+| PostgreSQL version | `PostgreSQL 17.12 ` |
 | Дата проверки | 2026-12-12 |
 | Схема | `vizgaleva_food` |
 | Роль-аудитор | `inspector` |
