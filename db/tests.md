@@ -276,13 +276,13 @@ SELECT
 
 ### C.6. Нет NULL там, где запрещено (BR-11.3)
 
-Проверены все NOT NULL поля (и `transaction_id` у безналичных оплат). `order.courier_id` не входит: NULL допустим — у только созданного заказа курьер еще не назначен:
+Проверены все NOT NULL поля (и `transaction_id` у безналичных оплат). `order.courier_id` и `order.description` не входят: NULL допустим — у только созданного заказа курьер еще не назначен, а комментарий клиент может не оставлять:
 
 ```sql
 SELECT
  (SELECT count(*) FROM "order" WHERE client_id IS NULL OR restaurant_id IS NULL OR address_id IS NULL
    OR total_amount IS NULL OR commission IS NULL OR order_amount IS NULL OR order_timestamp IS NULL
-   OR status IS NULL OR pay_status IS NULL OR description IS NULL)
+   OR status IS NULL OR pay_status IS NULL)
 +(SELECT count(*) FROM payment WHERE payment_type IS NULL OR amount IS NULL OR transaction_timestamp IS NULL OR status IS NULL
    OR (payment_type <> 'наличные' AND transaction_id IS NULL))
 +(SELECT count(*) FROM review WHERE client_id IS NULL OR order_id IS NULL OR entity_id IS NULL OR entity_type IS NULL
