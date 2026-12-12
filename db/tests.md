@@ -2,21 +2,27 @@
 
 Протокол заполнен по результатам реального прогона: чистый контейнер PostgreSQL, восстановление `foodexpress_vizgaleva.backup`, применение `db/schema/grants.sql`, все проверки под `inspector`.
 
+Бэкап пересобран 2026-12-12 из актуальных файлов (`schema.sql`, `add_product.sql`, `courier_salary.sql`, `erase_test_data.sql`, `get_statistic.sql`, `how_much_money.sql`, `rating_change.sql`, `insert_test_data2.sql`) — старый бэкап содержал код от 08.12. В тот же день бэкап пересобран ещё раз после перевода `add_product` с процедуры на функцию (`RETURNS uuid`); restored-бэкап сверен с исходниками диффом plain-дампов — идентичны. Актуальный генератор тестовых данных — `insert_test_data2.sql` (написан под текущие типы колонок: `street varchar(100)`, `house_number varchar(6)`, `apartment_office varchar(5)`, целые рубли в `courier_pay.amount`).
+
 ## Окружение
 
 | Параметр | Значение |
 |---|---|
 | PostgreSQL version | `PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit` |
-| Дата проверки | 2026-11-16 |
+| Дата проверки | 2026-12-12 |
 | Схема | `vizgaleva_food` |
 | Роль-аудитор | `inspector` |
 
 Все проверки — под `inspector`, если не указано иное.
 
 Отличия запросов от шаблона (под нашу схему):
-- `add_product`: параметр названия блюда — `p_product_name`; параметра рейтинга нет (у нового блюда `rating = NULL` по BR-9.7). Подзапросы в аргументах `CALL` PostgreSQL не разрешает (`cannot use subquery in CALL argument`), поэтому id ресторана и категории передаются через переменные psql (`\gset`).
+- `add_product` — **функция** (`RETURNS uuid`): id нового блюда возвращается результатом `SELECT add_product(...)`; OUT-параметра и NULL-заглушки в вызове больше нет. В отличие от `CALL`, подзапросы в аргументах `SELECT` разрешены, поэтому id ресторана и категории можно передавать подзапросами без переменных psql.
+- `courier.fio` в шаблоне разбит на `name`, `last_name`, `family` (три отдельные колонки).
+- `order.courier_id` допускает NULL — у только созданного заказа курьер еще не назначен, поэтому `courier_id IS NULL` НЕ входит в проверки forbidden-nulls (C.6).
 - Месяц для зарплаты (C.8) — по `delivery_timestamp` (момент доставки), так же как в `courier_salary`.
-- Рейтинг (D.14) — с округлением до 1 знака: `rating` имеет тип `numeric(2,1)`.
+- `courier_pay.amount` — `numeric(6,0)`, целые рубли: ожидаемая сумма округляется до 0 знаков (`round(..., 0)`).
+- Рейтинг (D.14) — с округлением до точности колонки: `product.rating numeric(2,1)` — 1 знак, `restaurant.rating numeric(3,2)` — 2 знака.
+- Генератор создает данные за последние 180 дней, включая текущий месяц.
 
 ---
 
@@ -82,7 +88,7 @@ ORDER BY table_name;
 ```
 
 Ожидается: 12 таблиц + N.
-Факт: `address`, `client`, `client_address`, `courier`, `courier_pay`, `how_much_money`, `order`, `order_structure`, `payment`, `product`, `product_category`, `restaurant`, `review` — 12 таблиц из ERD (N = 0, новых таблиц не добавлялось) + представление `how_much_money` (FOOD-108).
+Факт: 13 таблиц — 12 из ERD + `company_details` (реквизиты ресторана вынесены в отдельную таблицу для 1НФ, constraints.md, раздел NOT NULL) + представление `how_much_money` (FOOD-108): `address`, `client`, `client_address`, `company_details`, `courier`, `courier_pay`, `how_much_money` (представление), `order`, `order_structure`, `payment`, `product`, `product_category`, `restaurant`, `review` (N = 1).
 Вердикт: OK
 
 ### B.4. Все PK — `uuid`
@@ -136,7 +142,7 @@ ORDER BY tbl, conname;
 ```
 
 Ожидается: не менее 15 FK, все из erd.md.
-Факт: 20 FK — все 15 связей ERD + 5 составных FK из constraints.md:
+Факт: 19 FK — все 16 связей ERD + 3 составных FK из constraints.md:
 ```
  client_address_address_id_fkey   | client_address  | address
  client_address_client_id_fkey    | client_address  | client
@@ -153,12 +159,12 @@ ORDER BY tbl, conname;
  product_product_category_id_fkey | product         | product_category
  product_restaurant_id_fkey       | product         | restaurant
  restaurant_address_id_fkey       | restaurant      | address
+ restaurant_company_details_id_fkey | restaurant    | company_details
  review_client_id_fkey            | review          | client
  review_client_of_order           | review          | "order"           -- составной, BR-9.2
  review_order_id_fkey             | review          | "order"
- review_product_in_order          | review          | order_structure   -- составной, BR-9.2
- review_restaurant_of_order       | review          | "order"           -- составной, BR-9.2
 ```
+Валидность `review.entity_id` (блюдо из заказа, ресторан заказа — BR-9.2) FK не покрыть (полиморфный `entity_id`): ее проверяют триггер `review_check_entity` и CHECK `review_order_entity_check` (constraints.md, ловушка 4).
 Вердикт: OK
 
 ### B.7. Пароль — MD5
@@ -173,11 +179,11 @@ FROM client LIMIT 5;
 Ожидается: `len = 32`, hex-строка.
 Факт:
 ```
-  32 | b8de2f0a3d1e6c1342c1dab47f6db484
-  32 | 85f48eb80fe460039b26c979cfb39cda
-  32 | c11277bf947985b1634e878a3686a4d6
-  32 | 3033fd52a9f3388ecbcf5331bc6270a9
-  32 | 181ec4fb5cc4ac5bf6c68da450831bfe
+  32 | 9d899ec68ec5541f6ac8976459fcf452
+  32 | a8b9d81f83742276fb474d51ba0c4ce7
+  32 | 55f3e8613177684779eb3d7b61171aef
+  32 | 7bf58ba13b90f4926b90c4a03b1fc499
+  32 | 416356933fbeac5c59c3b7cee5fada90
 ```
 Вердикт: OK
 
@@ -227,13 +233,13 @@ ORDER BY tbl;
  client           |    10
  courier          |    10
  order            |    50
- payment          |    92
+ payment          |    50
  product          |    50
  product_category |    10
  restaurant       |    10
  review           |    50
 ```
-Вердикт: OK — все таблицы по BR-11.7, кроме `payment`: 92 вместо 50. Это решение по подсказке из файла all_examples.sql (раздел 8c): на каждый заказ генерируется 1–3 попытки оплаты, ровно одна успешная (BR-8.1), неуспешные — только картой/безналом. Поэтому попыток больше, чем заказов.
+Вердикт: OK — все таблицы ровно по BR-11.7, включая `payment`: генератор создает одну попытку оплаты на заказ (всегда успешную — BR-8.1), поэтому попыток ровно столько же, сколько заказов.
 
 ### C.4. Адреса ресторанов vs клиентов (BR-11.7)
 
@@ -255,8 +261,8 @@ SELECT 'total addresses', count(*) FROM address;
 SELECT
  (SELECT count(*) FROM client WHERE login = '' OR password = '' OR trim(phone_number) = '')
 +(SELECT count(*) FROM address WHERE street = '' OR house_number = '' OR apartment_office = '')
-+(SELECT count(*) FROM restaurant WHERE restaurant_name = '' OR description = '' OR company_details = '')
-+(SELECT count(*) FROM courier WHERE fio = '' OR trim(phone_number) = '')
++(SELECT count(*) FROM restaurant WHERE restaurant_name = '' OR description = '')
++(SELECT count(*) FROM courier WHERE name = '' OR last_name = '' OR family = '' OR trim(phone_number) = '')
 +(SELECT count(*) FROM product_category WHERE product_category_name = '')
 +(SELECT count(*) FROM product WHERE product_name = '' OR description = '' OR photo_url = '')
 +(SELECT count(*) FROM "order" WHERE description = '')
@@ -270,25 +276,26 @@ SELECT
 
 ### C.6. Нет NULL там, где запрещено (BR-11.3)
 
-Проверены все NOT NULL поля (и `transaction_id` у безналичных оплат):
+Проверены все NOT NULL поля (и `transaction_id` у безналичных оплат). `order.courier_id` не входит: NULL допустим — у только созданного заказа курьер еще не назначен:
 
 ```sql
 SELECT
- (SELECT count(*) FROM "order" WHERE client_id IS NULL OR restaurant_id IS NULL OR courier_id IS NULL OR address_id IS NULL
+ (SELECT count(*) FROM "order" WHERE client_id IS NULL OR restaurant_id IS NULL OR address_id IS NULL
    OR total_amount IS NULL OR commission IS NULL OR order_amount IS NULL OR order_timestamp IS NULL
    OR status IS NULL OR pay_status IS NULL OR description IS NULL)
 +(SELECT count(*) FROM payment WHERE payment_type IS NULL OR amount IS NULL OR transaction_timestamp IS NULL OR status IS NULL
    OR (payment_type <> 'наличные' AND transaction_id IS NULL))
 +(SELECT count(*) FROM review WHERE client_id IS NULL OR order_id IS NULL OR entity_id IS NULL OR entity_type IS NULL
    OR rating IS NULL OR description IS NULL OR review_timestamp IS NULL)
-+(SELECT count(*) FROM courier WHERE fio IS NULL OR phone_number IS NULL OR status IS NULL OR hire_date IS NULL OR coefficient IS NULL)
++(SELECT count(*) FROM courier WHERE name IS NULL OR last_name IS NULL OR family IS NULL OR phone_number IS NULL
+   OR status IS NULL OR hire_date IS NULL OR coefficient IS NULL)
 +(SELECT count(*) FROM product WHERE product_name IS NULL OR price IS NULL OR status IS NULL OR description IS NULL)
-+(SELECT count(*) FROM restaurant WHERE restaurant_name IS NULL OR description IS NULL OR company_details IS NULL OR status IS NULL)
++(SELECT count(*) FROM restaurant WHERE restaurant_name IS NULL OR description IS NULL OR status IS NULL)
 +(SELECT count(*) FROM courier_pay WHERE amount IS NULL OR coefficient_used IS NULL) AS forbidden_nulls;
 ```
 
 Ожидается: 0.
-Факт: `0`
+Факт: `0` (заодно: заказов с `courier_id IS NULL` — 0, генератор сразу назначает курьера).
 Вердикт: OK
 
 ### C.7. Минимум один активный курьер (BR-6.6)
@@ -298,12 +305,12 @@ SELECT count(*) FROM courier WHERE status != 'уволен';
 ```
 
 Ожидается: `>= 1`.
-Факт: `8`
+Факт: `9`
 Вердикт: OK
 
 ### C.8. `courier_pay` консистентен с правилами (BR-10.2)
 
-Проверены все строки (`amount` против ожидаемой суммы), месяц — по `delivery_timestamp`:
+Проверены все строки (`amount` против ожидаемой суммы — целые рубли, `round(..., 0)`), месяц — по `delivery_timestamp`:
 
 ```sql
 SELECT count(*) AS rows_total,
@@ -311,19 +318,19 @@ SELECT count(*) AS rows_total,
            SELECT sum(o.commission) FROM "order" o
            WHERE o.courier_id = cp.courier_id AND o.status = 'доставлен'
              AND extract(year  from o.delivery_timestamp) = cp.year
-             AND extract(month from o.delivery_timestamp) = cp.month), 0) * cp.coefficient_used, 2)) AS amount_eq_expected
+             AND extract(month from o.delivery_timestamp) = cp.month), 0) * cp.coefficient_used, 0)) AS amount_eq_expected
 FROM courier_pay cp;
 ```
 
 Ожидается: `amount = expected_amount` в каждой строке.
 Факт: `rows_total = 60`, `amount_eq_expected = 60`. Примеры строк с ненулевой суммой:
 ```
- year | month | amount | coefficient_used | expected_amount
- 2026 |     5 |  90.65 |             0.10 |           90.65
- 2026 |     6 | 106.39 |             0.10 |          106.39
- 2026 |     6 |  58.75 |             0.10 |           58.75
- 2026 |     7 |  79.28 |             0.10 |           79.28
- 2026 |     8 |  26.71 |             0.10 |           26.71
+ year | month | amount | coefficient_used
+ 2026 |     8 |    173 |             0.10
+ 2026 |     9 |    331 |             0.10
+ 2026 |    10 |    505 |             0.10
+ 2026 |    10 |    189 |             0.10
+ 2026 |    11 |    750 |             0.10
 ```
 Вердикт: OK
 
@@ -339,7 +346,7 @@ END $$;
 ```
 
 Ожидается: без ошибок, данные добавляются или заменяются.
-Факт: `DO` без ошибок. Данные добавляются: `client = 110`, `order = 550`, `product_category = 110`. Уникальные поля (логин, телефон, адрес, название категории, id транзакции) генерируются так, чтобы не совпасть с уже существующими.
+Факт: `DO` без ошибок. Данные добавляются: `client = 110`, `order = 550`, `product_category = 110`, `payment = 550`. Уникальные поля (логин, телефон, адрес, название категории, id транзакции) генерируются так, чтобы не совпасть с уже существующими.
 Вердикт: OK
 
 ---
@@ -513,7 +520,7 @@ WHERE dismissal_date IS NOT NULL AND dismissal_date < hire_date;
 
 ### D.14. Рейтинг блюд/ресторанов соответствует отзывам (BR-9.6)
 
-Проверены все блюда с рейтингом; округление до 1 знака (`rating numeric(2,1)`):
+Проверены все блюда с рейтингом; округление до 1 знака (`product.rating numeric(2,1)`):
 
 ```sql
 SELECT count(*) AS rated,
@@ -523,8 +530,18 @@ FROM product p
 WHERE p.rating IS NOT NULL;
 ```
 
+Рейтинг ресторанов — до 2 знаков (`restaurant.rating numeric(3,2)`):
+
+```sql
+SELECT count(*) AS rated,
+       count(*) FILTER (WHERE r.rating = (SELECT round(avg(rv.rating), 2) FROM review rv
+                         WHERE rv.entity_type = 'ресторан' AND rv.entity_id = r.restaurant_id)) AS eq_expected
+FROM restaurant r
+WHERE r.rating IS NOT NULL;
+```
+
 Ожидается: `rating = expected`.
-Факт: `rated = 156`, `eq_expected = 156`. Примеры: `5.0 = 5.0`, `2.0 = 2.0`, `4.0 = 4.0`.
+Факт: блюда — `rated = 162`, `eq_expected = 162`; рестораны — `rated = 110`, `eq_expected = 110`.
 Вердикт: OK
 
 ---
@@ -536,41 +553,36 @@ WHERE p.rating IS NOT NULL;
 ```sql
 SELECT count(*) AS before FROM product;
 
-SELECT (SELECT restaurant_id FROM restaurant LIMIT 1) AS r,
-       (SELECT product_category_id FROM product_category LIMIT 1) AS c \gset
-
-CALL add_product(
-    p_restaurant_id       => :'r',
-    p_product_category_id => :'c',
+SELECT add_product(
     p_product_name        => 'Тестовое блюдо',
+    p_product_category_id => (SELECT product_category_id FROM product_category LIMIT 1),
     p_price               => 250,
+    p_restaurant_id       => (SELECT restaurant_id FROM restaurant LIMIT 1),
     p_status              => 'доступно',
     p_description         => 'Описание',
-    p_photo_url           => 'https://cdn.foodexpress.ru/img/test.jpg'
-);
+    p_photo_url           => 'https://cdn.foodexpress.ru/img/test.jpg') AS new_product_id;
 
 SELECT count(*) AS after FROM product;
 ```
 
-Ожидается: `after = before + 1`.
-Факт: `before = 550`, `NOTICE: Блюдо "Тестовое блюдо" добавлено, product_id = 8b3a1ef3-6d2e-4061-b28a-79a27141d99e`, `after = 551`.
+Ожидается: `after = before + 1`, функция возвращает id нового блюда.
+Факт: `before = 550`, функция вернула `new_product_id = 4b54a251-4fd6-48f5-ba36-a558cba289e2`, `after = 551`; у нового блюда `rating IS NULL` (BR-9.7), `photo_url` записан.
 Вердикт: OK
 
 ### E.2. `add_product` — падает на несуществующий ресторан
 
 ```sql
-CALL add_product(
-    p_restaurant_id       => '00000000-0000-0000-0000-000000000000',
-    p_product_category_id => :'c',
+SELECT add_product(
     p_product_name        => 'Тестовое блюдо',
+    p_product_category_id => (SELECT product_category_id FROM product_category LIMIT 1),
     p_price               => 250,
+    p_restaurant_id       => '00000000-0000-0000-0000-000000000000',
     p_status              => 'доступно',
-    p_description         => 'Описание'
-);
+    p_description         => 'Описание');
 ```
 
 Ожидается: ошибка с внятным сообщением.
-Факт: `ERROR: Ресторан с restaurant_id = 00000000-0000-0000-0000-000000000000 не существует` (SQLSTATE 23503 foreign_key_violation).
+Факт: `ERROR: Ресторан с restaurant_id = 00000000-0000-0000-0000-000000000000 не существует` (SQLSTATE 23503 foreign_key_violation — функция переводит имя ограничения `product_restaurant_id_fkey` в понятный текст).
 Вердикт: OK
 
 ### E.3. `rating_change` — пересчитывает рейтинг
@@ -594,7 +606,7 @@ SELECT rating FROM product WHERE product_id = :'e3_product';
 ```
 
 Ожидается: `rating` пересчитан.
-Факт: до вставки `rating = 4.0` (1 отзыв с оценкой 4); после вставки отзыва с оценкой 5 — `rating = 4.5` (ожидаемое среднее 4.5).
+Факт: до вставки `rating = 3.0` (1 отзыв с оценкой 3); после вставки отзыва с оценкой 5 — `rating = 4.0` (ожидаемое среднее 3 и 5 = 4.0).
 Вердикт: OK
 
 ### E.4. `rating_change` — удаление отзыва
@@ -605,7 +617,7 @@ SELECT rating FROM product WHERE product_id = :'e3_product';
 ```
 
 Ожидается: если других отзывов нет — `rating IS NULL`; иначе — пересчитан.
-Факт: `DELETE 1`, `rating = 4.0` — остался один другой отзыв, рейтинг вернулся к его оценке.
+Факт: `DELETE 1`, `rating = 3.0` — остался один другой отзыв, рейтинг вернулся к его оценке. Случай «отзывов не осталось → NULL» проверен отдельно при приемке FOOD-105 (3 отзыва 3/4/5 → 4.0 → удаление 3 → 4.5 → удаление всех → NULL).
 Вердикт: OK
 
 ### E.5. `get_statistic()`
@@ -619,14 +631,12 @@ SELECT * FROM get_statistic();
 - По одной строке на ресторан.
 - `best_user` = `client.login` (не NULL при наличии заказов).
 
-Факт: колонки ровно эти. 110 строк при 110 ресторанах. Строк с заказами и `best_user IS NULL` — 0. Первые строки:
+Факт: колонки ровно эти. 110 строк при 110 ресторанах. Строк с заказами и `best_user IS NULL` — 0 (на этих данных у всех ресторанов есть доставленные заказы). Первые строки:
 ```
- restaurant_name | best_product_name | total_amount | avg_amount |    best_user
- Bésame mucho    | Карбонара         |      3086.33 |    3086.33 | user_c755b4ef_8
- Bésame mucho    |                   |            0 |          0 |
- Bésame mucho    | Греческий         |      5115.15 |    5115.15 | user_75d1d23d_1
- Grazie pizza    | Поке              |      1356.70 |    1356.70 | user_e378b7a3_3
- IL Патио        |                   |            0 |          0 |
+ restaurant_name          | best_product_name | total_amount | avg_amount | best_user
+ Ресторан_стустустусту... | Блюдо_ссс         |     78590.61 |   19647.65 | u_dddddddddd_78
+ Ресторан_чшщчшщчшщчшщ... | Блюдо_уууууу      |    106782.10 |   26695.53 | u_vvvvvvvvvvv_9
+ Ресторан_ёжёжёжёжёжёж... | Блюдо_лмлмлмлмлм  |     51060.16 |   17020.05 | u_tuvtuvtuvtuv_75
 ```
 (Одинаковые названия — разные рестораны: название берется из списка и уникальным быть не обязано. У ресторана без доставленных заказов суммы 0, блюда и клиента нет.)
 Вердикт: OK
@@ -654,15 +664,15 @@ SELECT count(*) FROM "order"
 Ожидается:
 - `courier.coefficient` пересчитан для работающих (по BR-10.2).
 - У уволенных — не изменился.
-- `courier_pay` содержит запись за текущий месяц.
+- `courier_pay` содержит записи за текущий месяц.
 
-Факт: `NOTICE: Зарплата за 11.2026: записей в courier_pay 0, обновлено коэффициентов 89`.
-- работающих 89 — у всех коэффициент пересчитан;
-- уволенных 21 — коэффициент не изменился ни у одного (BR-10.6);
-- записей в `courier_pay` за текущий месяц — 0, доставленных заказов в текущем месяце — 0.
-Почему записи за текущий месяц нет: тестовые данные генерируются за последние 180 дней без текущего месяца (за текущий месяц зарплата еще не начислена — процедура запускается в последний день месяца, BR-10.2). А `courier_salary` вносит запись в `courier_pay` только по курьерам, у которых в этом месяце есть доставленные заказы.
+Факт: `NOTICE: Зарплата за 12.2026: записей в courier_pay 75, обновлено коэффициентов 84`.
+- работающих 84 — у всех коэффициент пересчитан по шкале BR-10.2 от числа доставок за текущий месяц (84/84 проверены запросом `CASE WHEN cnt <= 150 THEN 0.1 ... END = coefficient`); 75 из них имели доставки, 9 — нет (коэффициент 0.1);
+- уволенных 26 — коэффициент не изменился ни у одного (BR-10.6);
+- записи за текущий месяц: 110 (по одной на курьера) — генератор создает `courier_pay` и за текущий месяц (6 месяцев, включая текущий), `courier_salary` пересчитал суммы 75 курьерам с доставками этого месяца (upsert, BR-10.3). Все 110 сумм сходятся: `amount = round(комиссии месяца × coefficient_used, 0)` — 110/110;
+- доставленных заказов в текущем месяце — 196.
 
-
+Вердикт: OK — коэффициенты по BR-10.2 / BR-10.6; суммы по BR-10.4 (целые рубли, не отрицательные).
 
 ### E.7. `courier_salary()` — повторный вызов
 
@@ -674,7 +684,7 @@ WHERE year = extract(year from current_date)
 ```
 
 Ожидается: количество не изменилось.
-Факт: до — `0`, после — `0`. На данных с доставками (доп. проверка к E.6): после первого вызова 62 строки, после повторного — 62; сумма и `coefficient_used` те же (коэффициент текущего месяца при повторном вызове берется из уже созданной записи, а не из обновленного `courier.coefficient`).
+Факт: до повторного вызова — 110 строк, после — 110; сравнение всех строк по `amount` и `coefficient_used` — изменений 0 (сумма и `coefficient_used` те же: коэффициент текущего месяца при повторном вызове берется из уже созданной записи, а не из обновленного `courier.coefficient`).
 Вердикт: OK
 
 ---
@@ -712,15 +722,15 @@ SELECT * FROM how_much_money ORDER BY year_month;
 ```
 
 Ожидается: месяцы от первого доставленного заказа до последнего (не пропущено ни одного).
-Факт: первый доставленный заказ — 2026-05, последний — 2026-10; в отчете 6 месяцев подряд:
+Факт: первый доставленный заказ — 2026-07, последний — 2026-12 (генератор включает текущий месяц); в отчете 6 месяцев подряд:
 ```
  year_month | sum_no_commission | sum_with_commission | commission | prev_commission | commission_diff | courier_pay | net_profit
- 2026-05    |          37510.81 |            41261.88 |    3751.07 |                 |                 |      375.10 |    3375.97
- 2026-06    |         115744.01 |           127318.42 |   11574.41 |         3751.07 |         7823.34 |     1157.46 |   10416.95
- 2026-07    |         146608.96 |           161269.88 |   14660.92 |        11574.41 |         3086.51 |     1466.11 |   13194.81
- 2026-08    |         141700.61 |           155870.71 |   14170.10 |        14660.92 |         -490.82 |     1417.02 |   12753.08
- 2026-09    |         117052.87 |           128758.16 |   11705.29 |        14170.10 |        -2464.81 |     1170.54 |   10534.75
- 2026-10    |         161266.21 |           177392.84 |   16126.63 |        11705.29 |         4421.34 |     1612.66 |   14513.97
+ 2026-07    |          63397.07 |            69736.78 |    6339.71 |                 |                 |         634 |    5705.71
+ 2026-08    |         191172.60 |           210289.87 |   19117.27 |         6339.71 |        12777.56 |        1911 |   17206.27
+ 2026-09    |         214357.31 |           235793.04 |   21435.73 |        19117.27 |         2318.46 |        2143 |   19292.73
+ 2026-10    |         708475.95 |           779323.56 |   70847.61 |        21435.73 |        49411.88 |        7082 |   63765.61
+ 2026-11    |        2776661.22 |          3054327.39 |  277666.17 |        70847.61 |       206818.56 |       27770 |  249896.17
+ 2026-12    |        4001666.98 |          4401833.78 |   400166.80 |       277666.17 |       122500.63 |       40015 |  360151.80
 ```
 Вердикт: OK
 
@@ -732,7 +742,7 @@ WHERE sum_no_commission = 0 OR sum_no_commission IS NULL;
 ```
 
 Ожидается: если в какие-то месяцы заказов не было — они есть в результате.
-Факт: пусто — в сгенерированных данных доставки есть в каждом месяце. Отдельно проверяла при приемке FOOD-108: все доставки и выплаты за 2026-08 были убраны и строка `2026-08` осталась в отчете с нулевыми суммами, `net_profit = 0`, у 2026-09 `prev_commission = 0`.
+Факт: пусто — в сгенерированных данных доставки есть в каждом месяце. Отдельно проверено при приемке FOOD-108: все доставки и выплаты за один месяц были убраны → строка месяца осталась в отчете с нулевыми суммами, `net_profit = 0`, у следующего месяца `prev_commission = 0`.
 Вердикт: OK
 
 ### F.4. Корректность сумм
@@ -751,7 +761,7 @@ FROM how_much_money;
 - `commission_diff = commission - prev_commission` (NULL для первого месяца).
 - `net_profit = commission - courier_pay`.
 
-Факт: `rows = 6`, `commission_ok = 6`, `diff_ok = 6`, `net_ok = 6`, `first_month_null = 1` (2026-05).
+Факт: `rows = 6`, `commission_ok = 6`, `diff_ok = 6`, `net_ok = 6`, `first_month_null = 1` (2026-07).
 Вердикт: OK
 
 ---
@@ -784,7 +794,7 @@ GROUP BY table_name;
 ```
 
 Ожидается: у каждой таблицы `SELECT, INSERT, UPDATE, DELETE` (или `ALL`).
-Факт: у всех 12 таблиц и представления `how_much_money` — `DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE` (= ALL PRIVILEGES).
+Факт: у всех 13 таблиц и представления `how_much_money` — `DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE` (= ALL PRIVILEGES).
 Вердикт: OK
 
 ### G.3. `information_schema` читается под `inspector`
@@ -797,7 +807,7 @@ RESET ROLE;
 ```
 
 Ожидается: 12 + N.
-Факт: `13` — 12 таблиц + представление `how_much_money` (`information_schema.tables` включает представления).
+Факт: `14` — 13 таблиц (12 из ERD + `company_details`) + представление `how_much_money` (`information_schema.tables` включает представления).
 Вердикт: OK
 
 ### G.4. `pg_catalog` читается под `inspector`
@@ -810,7 +820,7 @@ RESET ROLE;
 ```
 
 Ожидается: 12 + N.
-Факт: `12`
+Факт: `13`
 Вердикт: OK
 
 ### G.5. Все процедуры/функции работают под `inspector`
@@ -829,7 +839,7 @@ RESET ROLE;
 ```
 
 Ожидается: без `permission denied`.
-Факт: все вызовы выполнены: `CALL`, `CALL`, `CALL` (`NOTICE: Зарплата за 11.2026: записей в courier_pay 0, обновлено коэффициентов 9`), `get_statistic` — 10 строк, `how_much_money` — 4 строки. `permission denied` — 0 за весь прогон. Дополнительно проверено подключение `inspector` по сети с паролем `NetoSQL2025` (`psql -h <адрес> -U inspector`): неверный пароль отклоняется, с верным все вызовы проходят.
+Факт: все вызовы выполнены: `CALL`, `CALL`, `CALL` (`NOTICE: Зарплата за 12.2026: записей в courier_pay 8, обновлено коэффициентов 9`), `get_statistic` — 10 строк, `how_much_money` — 5 строк. `permission denied` — 0 за весь прогон. Дополнительно проверено подключение `inspector` по сети с паролем `NetoSQL2025` (`psql -h <адрес> -U inspector`): неверный пароль отклоняется, с верным все вызовы проходят.
 Вердикт: OK
 
 ---
@@ -849,9 +859,9 @@ FROM courier c;
 ```
 
 Ожидается: два SubPlan, каждый — скан `"order"`.
-Факт: время 0.253 мс, план:
+Факт: время 0.558 мс, план:
 ```
- Seq Scan on courier c (actual rows=10 loops=1)
+ Index Only Scan using courier_pkey on courier c (actual rows=10 loops=1)
    SubPlan 1
      ->  Aggregate (loops=10)
            ->  Seq Scan on "order" o (loops=10)
@@ -873,14 +883,14 @@ LEFT JOIN "order" o ON o.courier_id = c.courier_id AND o.status = 'достав�
 GROUP BY c.courier_id;
 ```
 
-Ожидается: один `Hash Left Join`, один скан `"order"`. Время меньше, чем в H.1.
-Факт: время 0.046 мс (в 5.5 раза меньше H.1), план:
+Ожидается: один JOIN, один скан `"order"`. Время меньше, чем в H.1.
+Факт: время 0.209 мс (в 2.7 раза меньше H.1), план:
 ```
  HashAggregate
-   ->  Hash Left Join
-         ->  Seq Scan on courier c (loops=1)
+   ->  Hash Right Join            -- планировщик развернул LEFT JOIN
+         ->  Seq Scan on "order" o (loops=1)
          ->  Hash
-               ->  Seq Scan on "order" o (loops=1)
+               ->  Seq Scan on courier c (loops=1)
 ```
 
 ### H.3. Применить к `get_statistic`
@@ -890,23 +900,26 @@ EXPLAIN ANALYZE SELECT * FROM get_statistic();
 ```
 
 Ожидается: без `LATERAL`, без множественных подзапросов к одной таблице, без оконных функций там, где хватает агрегата.
-Факт: `EXPLAIN ANALYZE` над функцией показывает только `Function Scan on get_statistic` (0.587 мс), поэтому внутренний план снят через `auto_explain` (под администратором, `auto_explain.log_nested_statements = on`). Ключевые узлы:
+Факт: `EXPLAIN ANALYZE` над функцией показывает только `Function Scan on get_statistic` (3.070 мс первый вызов), поэтому внутренний план снят через `auto_explain` (под администратором, `auto_explain.log_nested_statements = on`). Ключевые узлы:
 ```
  CTE delivered
    ->  Seq Scan on "order" o                    -- order читается 1 раз (CTE MATERIALIZED)
  CTE rest_client
    ->  HashAggregate                            -- группировка (ресторан, клиент)
          ->  CTE Scan on delivered
+ CTE rest_total
+   ->  HashAggregate                            -- sum + avg(total_amount) по ресторану
+         ->  CTE Scan on delivered
  CTE best_client
    ->  Unique -> Sort (restaurant_id, cnt DESC, random())   -- DISTINCT ON, без окон
  CTE best_product
-   ->  Unique -> Incremental Sort -> GroupAggregate
-         ->  Hash Join
+   ->  Unique -> Sort (restaurant_id, qty DESC, random())
+         ->  HashAggregate -> Hash Join
                ->  Seq Scan on order_structure s           -- order_structure читается 1 раз
                ->  Hash -> CTE Scan on delivered
  ->  Hash Left Join ... Seq Scan on restaurant / product / client   -- каждая по 1 разу
 ```
-Каждая таблица (`order`, `order_structure`, `restaurant`, `product`, `client`) читается один раз; `LATERAL`, `SubPlan` и `WindowAgg` нет; «лучший» выбирается через `DISTINCT ON` по уже сгруппированным строкам. Время выполнения запроса 0.36 мс.
+Каждая таблица (`order`, `order_structure`, `restaurant`, `product`, `client`) читается один раз; `LATERAL`, `SubPlan` и `WindowAgg` нет; «лучший» выбирается через `DISTINCT ON` по уже сгруппированным строкам. Время выполнения внутреннего запроса 0.399 мс.
 Вердикт: OK
 
 ---
