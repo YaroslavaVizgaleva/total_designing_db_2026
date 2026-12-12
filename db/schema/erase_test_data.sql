@@ -1,32 +1,44 @@
--- FOOD-103. Удаление тестовых данных
+-- FOOD-103 Удаление тестовых данных
 
 BEGIN;
 
 CREATE OR REPLACE PROCEDURE vizgaleva_food.erase_test_data()
 LANGUAGE plpgsql AS $$
 BEGIN
-      DELETE FROM vizgaleva_food.review;
+    -- 1. отзывы: ссылаются на client, order и order_structure
+    DELETE FROM vizgaleva_food.review;
 
-      DELETE FROM vizgaleva_food.payment;
+    -- 2. оплаты: ссылаются на order (в том числе по сумме)
+    --    триггер payment_update_order_pay_status при этом пересчитает pay_status у заказов,
+    --    это не мешает, заказы все равно удаляются следующим шагом
+    DELETE FROM vizgaleva_food.payment;
 
-      DELETE FROM vizgaleva_food.order_structure;
+    -- 3 позиции заказов: ссылаются на order и product
+    DELETE FROM vizgaleva_food.order_structure;
 
-      DELETE FROM vizgaleva_food.courier_pay;
+    -- 4 выплаты курьерам: ссылаются на courier
+    DELETE FROM vizgaleva_food.courier_pay;
 
-      DELETE FROM vizgaleva_food."order";
+    -- 5. заказы: ссылаются на courier, client, address, restaurant и client_address
+    DELETE FROM vizgaleva_food."order";
 
-      DELETE FROM vizgaleva_food.client_address;
+    -- 6. привязки адресов к клиентам: ссылаются на client и address
+    DELETE FROM vizgaleva_food.client_address;
 
-      DELETE FROM vizgaleva_food.product;
+    -- 7. блюда: ссылаются на restaurant и product_category
+    DELETE FROM vizgaleva_food.product;
 
-      DELETE FROM vizgaleva_food.product_category;
+    -- 8. категории блюд: больше никто не ссылается
+    DELETE FROM vizgaleva_food.product_category;
 
-       DELETE FROM vizgaleva_food.restaurant;
+    -- 9. рестораны: ссылаются на address и company_details
+    DELETE FROM vizgaleva_food.restaurant;
 
-      DELETE FROM vizgaleva_food.address;
-
-     DELETE FROM vizgaleva_food.client;
-
+    -- 9a. реквизиты ресторанов: больше никто не ссылается (UNIQUE у restaurant.company_details_id)
+    DELETE FROM vizgaleva_food.company_details;
+    -- 10. справочники без внешних ключей, на них уже никто не ссылается
+    DELETE FROM vizgaleva_food.address;
+    DELETE FROM vizgaleva_food.client;
     DELETE FROM vizgaleva_food.courier;
 END;
 $$;
