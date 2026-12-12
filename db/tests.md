@@ -839,7 +839,7 @@ RESET ROLE;
 ```
 
 Ожидается: без `permission denied`.
-Факт: все вызовы выполнены: `CALL`, `CALL`, `CALL` (`NOTICE: Зарплата за 12.2026: записей в courier_pay 8, обновлено коэффициентов 9`), `get_statistic` — 10 строк, `how_much_money` — 5 строк. `permission denied` — 0 за весь прогон. Дополнительно проверено подключение `inspector` по сети с паролем `NetoSQL2025` (`psql -h <адрес> -U inspector`): неверный пароль отклоняется, с верным все вызовы проходят.
+Факт: все вызовы выполнены: `CALL`, `CALL`, `CALL` (`NOTICE: Зарплата за 12.2026: записей в courier_pay 8, обновлено коэффициентов 9`), `get_statistic` — 10 строк, `how_much_money` — 5 строк. `permission denied` — 0 за весь прогон.
 Вердикт: OK
 
 ---
