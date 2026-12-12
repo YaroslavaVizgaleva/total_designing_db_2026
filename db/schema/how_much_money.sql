@@ -1,5 +1,7 @@
--- FOOD-108. Отчёт «сколько денег»
+-- FOOD-108 Отчёт «сколько денег»
+
 BEGIN;
+
 CREATE OR REPLACE VIEW vizgaleva_food.how_much_money AS
 WITH RECURSIVE
 orders_by_month AS (
@@ -13,7 +15,7 @@ orders_by_month AS (
 ),
 months AS (
     -- первый месяц с доставленными заказами
-    SELECT min(month_start) AS month_start
+     SELECT min(month_start) AS month_start
       FROM orders_by_month
     HAVING count(*) > 0
     UNION ALL
