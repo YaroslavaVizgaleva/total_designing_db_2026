@@ -1,4 +1,4 @@
--- FOOD-107. Зарплата курьеров
+-- FOOD-107 Зарплата курьеров
 BEGIN;
 CREATE OR REPLACE PROCEDURE vizgaleva_food.courier_salary()
 LANGUAGE plpgsql AS $$
@@ -11,10 +11,10 @@ DECLARE
     v_updated      int;
 BEGIN
     WITH deliveries AS (
-        -- доставленные заказы за текущий месяц по каждому курьеру, order читается один раз
+        
         SELECT o.courier_id, count(*) AS cnt, sum(o.commission) AS commission
           FROM vizgaleva_food."order" o
-         WHERE o.status = 'доставлен'                                         -- BR-10.5.
+         WHERE o.status = 'доставлен'                                         
            AND o.delivery_timestamp >= v_month_start
            AND o.delivery_timestamp <  v_month_end
          GROUP BY o.courier_id
@@ -23,22 +23,22 @@ BEGIN
         -- все курьеры, у кого нет доставок - 0 заказов и 0 комиссии
         SELECT c.courier_id,
                c.dismissal_date,
-               coalesce(cp.coefficient_used, c.coefficient) AS coef_used,   -- коэффициент текущего месяца
+               coalesce(cp.coefficient_used, c.coefficient) AS coef_used,   
                coalesce(d.cnt, 0)                           AS cnt,
                coalesce(d.commission, 0)                    AS commission
           FROM vizgaleva_food.courier c
           LEFT JOIN deliveries d ON d.courier_id = c.courier_id
-          LEFT JOIN vizgaleva_food.courier_pay cp                            -- запись, если уже считали в этом месяце
+          LEFT JOIN vizgaleva_food.courier_pay cp                            
                  ON cp.courier_id = c.courier_id AND cp.year = v_year AND cp.month = v_month
     ),
     pay AS (
         INSERT INTO vizgaleva_food.courier_pay (year, month, courier_id, amount, coefficient_used)
         SELECT v_year, v_month, calc.courier_id,
-               round(calc.coef_used * calc.commission, 2),                   -- BR-10.4. не отрицательная
+               round(calc.coef_used * calc.commission),                  
                calc.coef_used
           FROM calc
          WHERE calc.cnt > 0                                                  -- только если есть доставленные заказы
-        ON CONFLICT (year, month, courier_id) DO UPDATE                      -- повторный вызов (BR-10.3)
+        ON CONFLICT (year, month, courier_id) DO UPDATE                      
            SET amount           = EXCLUDED.amount,
                coefficient_used = EXCLUDED.coefficient_used
         RETURNING 1
